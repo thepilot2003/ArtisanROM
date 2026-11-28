@@ -21,6 +21,8 @@ on:
       - oneui9-dev
     paths:
       - 'target/x1s/**'
+      - 'platform/**'
+      - 'scripts/**'
       - 'unica/**'
       - '.github/workflows/build-x1s.yml'
 

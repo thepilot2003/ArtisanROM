@@ -83,7 +83,17 @@ REPLACE_KERNEL_BINARIES()
         LOG "- Kernel directory missing. Cloning into $KERNEL_TMP_DIR..."
         # Ensure 'out' exists before cloning
         mkdir -p -- "out"
-        EVAL "git clone --branch bpf111 --single-branch --recurse-submodules \"$EXTREMEKRNL_REPO\" \"$KERNEL_TMP_DIR\"" || ABORT "Clone failed"
+        local CLONE_OK=false
+        for attempt in 1 2 3; do
+            if EVAL "git clone --branch bpf111 --single-branch --recurse-submodules \"$EXTREMEKRNL_REPO\" \"$KERNEL_TMP_DIR\""; then
+                CLONE_OK=true
+                break
+            fi
+            LOGW "- Kernel clone attempt $attempt failed; cleaning up and retrying..."
+            rm -rf -- "$KERNEL_TMP_DIR"
+            sleep 10
+        done
+        $CLONE_OK || ABORT "Clone failed"
     fi
 
     # 3. Repository Sync
