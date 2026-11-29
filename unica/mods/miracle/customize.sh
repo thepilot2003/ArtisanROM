@@ -190,8 +190,16 @@ LOG_STEP_OUT
 
 # Game Booster
 LOG "- Downloading latest Game Booster app"
-DOWNLOAD_FILE "$(GET_GALAXY_STORE_DOWNLOAD_URL "com.samsung.android.game.gametools")" \
-    "$WORK_DIR/system/system/priv-app/GameTools_Dream/GameTools_Dream.apk"
+GAME_BOOSTER_URL="$(GET_GALAXY_STORE_DOWNLOAD_URL "com.samsung.android.game.gametools" 2>/dev/null || true)"
+if [ "$GAME_BOOSTER_URL" ]; then
+    DOWNLOAD_FILE "$GAME_BOOSTER_URL" \
+        "$WORK_DIR/system/system/priv-app/GameTools_Dream/GameTools_Dream.apk"
+elif [ -f "$WORK_DIR/system/system/priv-app/GameTools_Dream/GameTools_Dream.apk" ]; then
+    LOGW "- Galaxy Store has no Game Booster URI for SDK $SOURCE_PLATFORM_SDK_VERSION; retaining source GameTools_Dream.apk"
+else
+    ABORT "No Game Booster URI found and source GameTools_Dream.apk missing"
+fi
+unset GAME_BOOSTER_URL
 
 # Pet Detector in Galaxy AI
 LOG_STEP_IN "- Adding Pet Detector support in Galaxy AI features"
