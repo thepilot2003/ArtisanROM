@@ -72,6 +72,53 @@ APPLY_SEPOLICY_FIX()
     APPLY_PATCH_ONCE "$KERNEL_TMP_DIR/KernelSU-Next" "$PATCH_DIR/kernelsu-sepolicy-fix.patch" "kernelsu-sepolicy-fix.patch"
 }
 
+ENSURE_KERNEL_TOOLCHAIN()
+{
+    local CLANG_DIR="$KERNEL_TMP_DIR/toolchain/clang_14"
+    local CLANG_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-13.0.0_r13/clang-r450784d.tar.gz"
+    local CLANG_REPO="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86"
+
+    if [[ -x "$CLANG_DIR/bin/clang-14" ]] && [[ -x "$CLANG_DIR/bin/clang.real" ]] && \
+       "$CLANG_DIR/bin/clang-14" --version >/dev/null 2>&1; then
+        return 0
+    fi
+
+    LOG "- Ensuring valid Clang 14 toolchain in $CLANG_DIR..."
+    local TMP_TGZ="/tmp/clang-r450784d_$$.tar.gz"
+    local OK=false
+
+    for attempt in 1 2; do
+        rm -rf -- "$CLANG_DIR" "$TMP_TGZ"
+        mkdir -p -- "$CLANG_DIR"
+        if curl -fSL --retry 3 --retry-delay 5 -o "$TMP_TGZ" "$CLANG_URL" && \
+           gzip -t "$TMP_TGZ" && \
+           tar -xzf "$TMP_TGZ" -C "$CLANG_DIR" && \
+           "$CLANG_DIR/bin/clang-14" --version >/dev/null 2>&1; then
+            OK=true
+            break
+        fi
+        LOGW "- Clang tarball download/extract attempt $attempt failed; retrying..."
+        sleep 5
+    done
+    rm -f -- "$TMP_TGZ"
+
+    if ! $OK; then
+        LOGW "- Falling back to sparse git checkout for clang-r450784d..."
+        local TMP_GIT="/tmp/clang_sparse_$$"
+        rm -rf -- "$CLANG_DIR" "$TMP_GIT"
+        if git clone --depth=1 --filter=blob:none --sparse --branch android-13.0.0_r13 "$CLANG_REPO" "$TMP_GIT" && \
+           git -C "$TMP_GIT" sparse-checkout set clang-r450784d && \
+           mkdir -p -- "$(dirname "$CLANG_DIR")" && \
+           mv "$TMP_GIT/clang-r450784d" "$CLANG_DIR" && \
+           "$CLANG_DIR/bin/clang-14" --version >/dev/null 2>&1; then
+            OK=true
+        fi
+        rm -rf -- "$TMP_GIT"
+    fi
+
+    $OK || ABORT "Failed to fetch valid Clang 14 toolchain"
+}
+
 REPLACE_KERNEL_BINARIES()
 {
     # 1. Define the directory name based on your requirement
@@ -110,7 +157,10 @@ REPLACE_KERNEL_BINARIES()
     # 4. Apply the selinux/KSU fixes (must run after the reset above)
     APPLY_SEPOLICY_FIX
 
-    # 5. Execute Build
+    # 5. Pre-fetch & verify Clang 14 toolchain (avoids broken unverified tarballs in build.sh)
+    ENSURE_KERNEL_TOOLCHAIN
+
+    # 6. Execute Build
     LOG "- Starting kernel build process."
     BUILD_KERNEL
 
