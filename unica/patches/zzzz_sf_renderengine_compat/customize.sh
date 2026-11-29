@@ -50,6 +50,28 @@ if ! $SF_PATCHED; then
     LOG "- SurfaceFlinger is not a known Android 16 build; skipping RenderEngine P010 compatibility patch"
 fi
 
-unset SF SF_PATCHES SF_FROM SF_TO SF_PATCHED
+# Android 17 libui gates Gralloc 2/3 mapper fallback behind
+# android_get_device_api_level() <= 35 (which resolves to ro.build.version.sdk=37)
+# and com_android_graphics_libui_flags_require_gralloc4_or_newer() == true.
+# Allow Gralloc 2/3 fallback when no Gralloc 4/5 mapper is present.
+LIBUI64="$WORK_DIR/system/system/lib64/libui.so"
+if [ -f "$LIBUI64" ] && [[ "${TARGET_BOARD_API_LEVEL:-30}" -le 35 ]]; then
+    LIBUI_PATCHES="
+8fbc00941f8c0071ac03005400028052 8fbc00941f8c00711f2003d500028052
+fdb800941f8c0071ac05005400028052 fdb800941f8c00711f2003d500028052
+9e2400941f8c00716c000054f0a1ff97 9e2400941f8c00711f2003d5f0a1ff97
+5f2403d520008052c0035fd65f2403d501018052 5f2403d500008052c0035fd65f2403d501018052
+"
+    LIBUI_HEX="$(xxd -p -c 0 "$LIBUI64")"
+    while read -r UI_FROM UI_TO; do
+        [ "$UI_FROM" ] || continue
+        if grep -q "$UI_FROM" <<< "$LIBUI_HEX"; then
+            LOG "- Allowing Gralloc 2/3 fallback in libui.so"
+            HEX_PATCH "$LIBUI64" "$UI_FROM" "$UI_TO" || return 1
+        fi
+    done <<< "$LIBUI_PATCHES"
+fi
+
+unset SF SF_PATCHES SF_FROM SF_TO SF_PATCHED LIBUI64 LIBUI_PATCHES LIBUI_HEX UI_FROM UI_TO
 
 return 0

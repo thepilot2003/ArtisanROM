@@ -148,6 +148,18 @@ if [ ! -f "$WORK_DIR/system/system/etc/selinux/mapping/$CIL_NAME.cil" ]; then
     VENDOR_API_LIST="$(find "$WORK_DIR/$SYSTEM_EXT_DIR/etc/selinux/mapping" -type f -printf "%f\n" | \
                         sed '/.compat./d' | sed 's/.cil//' | sed 's/\./_/' | sort)"
 fi
+
+# Android 17+ plat_file_contexts drops /dev/ion, leaving vendor ION devices
+# labeled as generic device instead of ion_device.
+if { grep -qE '^/dev/ion[[:space:]]' "$WORK_DIR/vendor/ueventd.rc" 2>/dev/null || \
+     grep -qE '^/dev/ion[[:space:]]' "$WORK_DIR/vendor/etc/ueventd.rc" 2>/dev/null; } && \
+   grep -q -F "(type ion_device)" "$WORK_DIR/system/system/etc/selinux/plat_sepolicy.cil" && \
+   ! grep -qE '^/dev/ion[[:space:]]' "$WORK_DIR/system/system/etc/selinux/plat_file_contexts" && \
+   ! grep -qE '^/dev/ion[[:space:]]' "$WORK_DIR/vendor/etc/selinux/vendor_file_contexts"; then
+    PATCHED=true
+    LOG "- Restoring /dev/ion label in /system/system/etc/selinux/plat_file_contexts"
+    EVAL "printf '%s\\n' '/dev/ion                u:object_r:ion_device:s0' >> \"$WORK_DIR/system/system/etc/selinux/plat_file_contexts\""
+fi
 unset SYSTEM_EXT_DIR SYSTEM_COMPAT_CIL TARGET_FW_PATH compat_src
 # ]
 

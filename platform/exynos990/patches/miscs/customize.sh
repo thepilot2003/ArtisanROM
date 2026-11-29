@@ -55,6 +55,14 @@ if [[ "$SOURCE_PLATFORM_SDK_VERSION" -ge 36 ]]; then
     LOG_STEP_OUT
 fi
 
+# Android 17+ ueventd only reads /vendor/etc/ueventd.rc and ignores /vendor/ueventd.rc.
+if [ -f "$WORK_DIR/vendor/ueventd.rc" ] && [ ! -f "$WORK_DIR/vendor/etc/ueventd.rc" ]; then
+    LOG "- Installing /vendor/etc/ueventd.rc from /vendor/ueventd.rc"
+    mkdir -p "$WORK_DIR/vendor/etc"
+    EVAL "cp -a \"$WORK_DIR/vendor/ueventd.rc\" \"$WORK_DIR/vendor/etc/ueventd.rc\""
+    SET_METADATA "vendor" "etc/ueventd.rc" 0 0 644 "u:object_r:vendor_configs_file:s0"
+fi
+
 if ${SOURCE_USE_NATIVE_DISPLAY_STACK:-false}; then
     LOG "- Preserving native SurfaceFlinger timing and HFR properties"
 else
