@@ -164,22 +164,27 @@ ADD_TO_WORK_DIR "pa2qxxx" "system" \
 DECODE_APK "system" "system/priv-app/SecSettingsIntelligence/SecSettingsIntelligence.apk"
 LOG "- Enabling Semantic search feature in /system/system/priv-app/SecSettingsIntelligence/SecSettingsIntelligence.apk"
 EVAL "cp -a \"$MODPATH/semanticsearch/SecSettingsIntelligence.apk/res/raw/\"* \"$APKTOOL_DIR/system/priv-app/SecSettingsIntelligence/SecSettingsIntelligence.apk/res/raw\""
-SEMANTIC_SEARCH_RUNE="$APKTOOL_DIR/system/priv-app/SecSettingsIntelligence/SecSettingsIntelligence.apk/smali_classes2/com/samsung/android/settings/intelligence/Rune.smali"
-SEMANTIC_SEARCH_VERSION_METHOD="$(awk '
-    /^\.method public static getSemanticSearchVersion\(\)I$/ { inside=1 }
-    inside { print }
-    inside && /^\.end method$/ { exit }
-' "$SEMANTIC_SEARCH_RUNE")"
-if grep -Eq 'const-string v[0-9]+, "400"' <<< "$SEMANTIC_SEARCH_VERSION_METHOD"; then
-    LOG "- Source already exposes semantic-search version 400; retaining native implementation"
+SEMANTIC_SEARCH_RUNE_REL="$(find "$APKTOOL_DIR/system/priv-app/SecSettingsIntelligence/SecSettingsIntelligence.apk" -type f -path "*/com/samsung/android/settings/intelligence/Rune.smali" -printf "%P\n" -quit)"
+if [ "$SEMANTIC_SEARCH_RUNE_REL" ]; then
+    SEMANTIC_SEARCH_RUNE="$APKTOOL_DIR/system/priv-app/SecSettingsIntelligence/SecSettingsIntelligence.apk/$SEMANTIC_SEARCH_RUNE_REL"
+    SEMANTIC_SEARCH_VERSION_METHOD="$(awk '
+        /^\.method public static getSemanticSearchVersion\(\)I$/ { inside=1 }
+        inside { print }
+        inside && /^\.end method$/ { exit }
+    ' "$SEMANTIC_SEARCH_RUNE")"
+    if grep -Eq 'const-string v[0-9]+, "400"' <<< "$SEMANTIC_SEARCH_VERSION_METHOD"; then
+        LOG "- Source already exposes semantic-search version 400; retaining native implementation"
+    else
+        SMALI_PATCH "system" "system/priv-app/SecSettingsIntelligence/SecSettingsIntelligence.apk" \
+            "$SEMANTIC_SEARCH_RUNE_REL" "replaceall" \
+            "const-string v1, \\\"\\\"" \
+            "const-string v1, \\\"400\\\"" \
+            > /dev/null
+    fi
 else
-    SMALI_PATCH "system" "system/priv-app/SecSettingsIntelligence/SecSettingsIntelligence.apk" \
-        "smali_classes2/com/samsung/android/settings/intelligence/Rune.smali" "replaceall" \
-        "const-string v1, \\\"\\\"" \
-        "const-string v1, \\\"400\\\"" \
-        > /dev/null
+    LOGW "- Semantic search Rune.smali not found; skipping patch"
 fi
-unset SEMANTIC_SEARCH_RUNE SEMANTIC_SEARCH_VERSION_METHOD
+unset SEMANTIC_SEARCH_RUNE_REL SEMANTIC_SEARCH_RUNE SEMANTIC_SEARCH_VERSION_METHOD
 SET_FLOATING_FEATURE_CONFIG "SEC_FLOATING_FEATURE_MSCH_SUPPORT_NLSEARCH" "TRUE"
 LOG_STEP_OUT
 
