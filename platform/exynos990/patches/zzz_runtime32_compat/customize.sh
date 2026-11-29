@@ -12,11 +12,11 @@
 # remain untouched.
 
 if [[ "$SOURCE_PLATFORM_SDK_VERSION" -lt 36 ]]; then
-    LOG "- Source is not Android 16; skipping Exynos 990 32-bit runtime compatibility"
+    LOG "- Source is API $SOURCE_PLATFORM_SDK_VERSION; skipping Exynos 990 32-bit runtime compatibility"
     return 0
 fi
 
-LOG_STEP_IN "- Adding Android 16 ARM32 runtime compatibility for Exynos 990"
+LOG_STEP_IN "- Adding ARM32 runtime compatibility for Exynos 990 (API $SOURCE_PLATFORM_SDK_VERSION)"
 
 RUNTIME_APEX="system/apex/com.android.runtime.apex"
 RUNTIME_APEX_PATH="$WORK_DIR/system/system/apex/com.android.runtime.apex"
@@ -25,12 +25,163 @@ I18N_APEX_PATH="$WORK_DIR/system/system/apex/com.android.i18n.apex"
 ART_APEX="system/apex/com.google.android.art_compressed.apex"
 ART_APEX_PATH="$WORK_DIR/system/system/apex/com.google.android.art_compressed.apex"
 
-ADD_TO_WORK_DIR "m35xxx" "system" "$RUNTIME_APEX" \
-    0 0 644 "u:object_r:system_file:s0" || return 1
-ADD_TO_WORK_DIR "r11sxxx" "system" "$I18N_APEX" \
-    0 0 644 "u:object_r:system_file:s0" || return 1
-ADD_TO_WORK_DIR "r11sxxx" "system" "$ART_APEX" \
-    0 0 644 "u:object_r:system_file:s0" || return 1
+BUILD_HYBRID_RUNTIME_APEX()
+{
+    local SOURCE_FW_PATH
+    SOURCE_FW_PATH="$(cut -d "/" -f 1 -s <<< "$SOURCE_FIRMWARE")_$(cut -d "/" -f 2 -s <<< "$SOURCE_FIRMWARE")"
+    local SRC_RUNTIME_APEX="$FW_DIR/$SOURCE_FW_PATH/system/$RUNTIME_APEX"
+    if [ ! -f "$SRC_RUNTIME_APEX" ]; then
+        SRC_RUNTIME_APEX="$FW_DIR/$SOURCE_FW_PATH/$RUNTIME_APEX"
+    fi
+    local M35_RUNTIME_APEX="$SRC_DIR/prebuilts/samsung/m35xxx/system/apex/com.android.runtime.apex"
+    local AVB_KEY="$SRC_DIR/security/avb/testkey_rsa4096.pem"
+    local CERT_PREFIX="aosp"
+    $ROM_IS_OFFICIAL && [ -f "$SRC_DIR/security/artisanrom_platform.x509.pem" ] && CERT_PREFIX="artisanrom"
+    local SIGN_CERT="$SRC_DIR/security/${CERT_PREFIX}_platform.x509.pem"
+    local SIGN_KEY="$SRC_DIR/security/${CERT_PREFIX}_platform.pk8"
+    local f cmd
+
+    for f in "$SRC_RUNTIME_APEX" "$M35_RUNTIME_APEX" "$AVB_KEY" "$SIGN_CERT" "$SIGN_KEY"; do
+        if [ ! -f "$f" ]; then
+            ABORT "Missing file required to build hybrid runtime APEX: $f"
+            return 1
+        fi
+    done
+
+    for cmd in debugfs mkuserimg_mke2fs avbtool signapk zipalign zip unzip; do
+        if ! command -v "$cmd" > /dev/null 2>&1; then
+            ABORT "Missing required tool to build hybrid runtime APEX: $cmd"
+            return 1
+        fi
+    done
+
+    mkdir -p "$(dirname "$RUNTIME_APEX_PATH")" || return 1
+
+    local APEX_TMP
+    APEX_TMP="$(mktemp -d)"
+
+    (
+        set -euo pipefail
+        export PAGER=cat
+
+        mkdir -p "$APEX_TMP/apk" "$APEX_TMP/src_payload" "$APEX_TMP/m35_payload"
+        unzip -q -o "$SRC_RUNTIME_APEX" -d "$APEX_TMP/apk"
+        unzip -p "$M35_RUNTIME_APEX" "apex_payload.img" > "$APEX_TMP/m35_payload.img"
+        mv "$APEX_TMP/apk/apex_payload.img" "$APEX_TMP/src_payload.img"
+        rm -rf "$APEX_TMP/apk/META-INF" "$APEX_TMP/apk/apex_pubkey"
+
+        debugfs -R "rdump / $APEX_TMP/src_payload" "$APEX_TMP/src_payload.img" </dev/null >/dev/null 2>&1
+        debugfs -R "rdump / $APEX_TMP/m35_payload" "$APEX_TMP/m35_payload.img" </dev/null >/dev/null 2>&1
+
+        [ -f "$APEX_TMP/src_payload/bin/linkerconfig" ] || exit 1
+        [ -f "$APEX_TMP/src_payload/apex_manifest.pb" ] || exit 1
+        [ -f "$APEX_TMP/m35_payload/bin/linker" ] || exit 1
+        [ -d "$APEX_TMP/m35_payload/lib/bionic" ] || exit 1
+
+        rm -rf "$APEX_TMP/src_payload/lost+found" "$APEX_TMP/m35_payload/lost+found"
+
+        # Merge only 32-bit Bionic/linker components from m35xxx into the Android 17+ payload
+        # so 64-bit linkerconfig/crash_dump64/lib64 match system/lib64 (e.g. fmt::v12 libbase).
+        cp -a "$APEX_TMP/m35_payload/bin/linker" "$APEX_TMP/src_payload/bin/"
+        cp -a "$APEX_TMP/m35_payload/bin/linker_asan" "$APEX_TMP/src_payload/bin/"
+        cp -a "$APEX_TMP/m35_payload/bin/crash_dump32" "$APEX_TMP/src_payload/bin/"
+        cp -a "$APEX_TMP/m35_payload/lib" "$APEX_TMP/src_payload/lib"
+
+        # Build exact fs_config & file_contexts matching AOSP apexer output
+        {
+            echo "/ 1000 1000 0755 capabilities=0x0"
+            (
+                cd "$APEX_TMP/src_payload"
+                find . -mindepth 1 | LC_ALL=C sort | while IFS= read -r rel; do
+                    rel="${rel#./}"
+                    if [ -d "$rel" ] && [ ! -L "$rel" ]; then
+                        echo "/$rel 0 2000 0755 capabilities=0x0"
+                    else
+                        case "$rel" in
+                            bin/linker|bin/linker64|bin/linker_asan|bin/linker_asan64|bin/linker_hwasan64|bin/linkerconfig|bin/crash_dump32|bin/crash_dump64)
+                                echo "/$rel 0 2000 0755 capabilities=0x0"
+                                ;;
+                            *)
+                                echo "/$rel 1000 1000 0644 capabilities=0x0"
+                                ;;
+                        esac
+                    fi
+                done
+            )
+        } > "$APEX_TMP/fs_config"
+
+        cat > "$APEX_TMP/file_contexts" <<'EOF'
+/ u:object_r:system_file:s0
+/.* u:object_r:system_file:s0
+/bin(/.*)? u:object_r:system_file:s0
+/bin/crash_dump(32|64) u:object_r:crash_dump_exec:s0
+/bin/linker(64)? u:object_r:system_linker_exec:s0
+/bin/linkerconfig u:object_r:linkerconfig_exec:s0
+/etc(/.*)? u:object_r:system_file:s0
+/lib(64)?(/.*)? u:object_r:system_lib_file:s0
+/lost\+found u:object_r:unlabeled:s0
+EOF
+
+        local PAYLOAD_KB IMG_BYTES SALT
+        PAYLOAD_KB="$(du -sk "$APEX_TMP/src_payload" | cut -f1)"
+        # Headroom for ext2 superblock/inode/directory metadata (~2.5 MiB), 4K aligned
+        IMG_BYTES="$(( ((PAYLOAD_KB + 2560 + 3) / 4) * 4 * 1024 ))"
+
+        mkuserimg_mke2fs \
+            -T 0 -j 0 -M 0 -C "$APEX_TMP/fs_config" \
+            "$APEX_TMP/src_payload" "$APEX_TMP/apk/apex_payload.img" \
+            "ext2" "/" "$IMG_BYTES" "$APEX_TMP/file_contexts" > /dev/null
+
+        SALT="$(sha256sum "$APEX_TMP/src_payload/apex_manifest.pb" | cut -d ' ' -f 1)"
+        avbtool add_hashtree_footer \
+            --do_not_generate_fec \
+            --hash_algorithm sha256 \
+            --image "$APEX_TMP/apk/apex_payload.img" \
+            --key "$AVB_KEY" \
+            --algorithm SHA256_RSA4096 \
+            --salt "$SALT" \
+            --prop "apex.key:com.android.runtime"
+        avbtool extract_public_key \
+            --key "$AVB_KEY" \
+            --output "$APEX_TMP/apk/apex_pubkey"
+        avbtool verify_image --image "$APEX_TMP/apk/apex_payload.img" > /dev/null
+
+        (
+            cd "$APEX_TMP/apk"
+            zip -q -0 -X "$APEX_TMP/unsigned.apex" \
+                "apex_payload.img" "apex_pubkey" "assets/NOTICE.html.gz" "resources.arsc"
+            zip -q -9 -X "$APEX_TMP/unsigned.apex" \
+                "AndroidManifest.xml" "apex_build_info.pb" "apex_manifest.pb"
+        )
+
+        signapk -a 4096 "$SIGN_CERT" "$SIGN_KEY" "$APEX_TMP/unsigned.apex" "$RUNTIME_APEX_PATH"
+        zipalign -c -p 4096 "$RUNTIME_APEX_PATH"
+    )
+    local RC=$?
+    rm -rf "$APEX_TMP"
+    [ "$RC" -eq 0 ] || return 1
+
+    SET_METADATA "system" "system/apex/com.android.runtime.apex" 0 0 644 "u:object_r:system_file:s0"
+}
+
+if [[ "$SOURCE_PLATFORM_SDK_VERSION" -ge 37 ]]; then
+    LOG "- Building hybrid Android $SOURCE_PLATFORM_SDK_VERSION multilib com.android.runtime.apex"
+    BUILD_HYBRID_RUNTIME_APEX || return 1
+    unset -f BUILD_HYBRID_RUNTIME_APEX
+
+    ADD_TO_WORK_DIR "r11sxxx" "system" "$I18N_APEX" \
+        0 0 644 "u:object_r:system_file:s0" || return 1
+    # Keep Android 17+ ART APEX (ro.zygote=zygote64 only; r11s ART lacks Os.ioctlRet)
+    ADD_TO_WORK_DIR "$SOURCE_FIRMWARE" "system" "$ART_APEX" \
+        0 0 644 "u:object_r:system_file:s0" || return 1
+else
+    ADD_TO_WORK_DIR "m35xxx" "system" "$RUNTIME_APEX" \
+        0 0 644 "u:object_r:system_file:s0" || return 1
+    ADD_TO_WORK_DIR "r11sxxx" "system" "$I18N_APEX" \
+        0 0 644 "u:object_r:system_file:s0" || return 1
+    ADD_TO_WORK_DIR "r11sxxx" "system" "$ART_APEX" \
+        0 0 644 "u:object_r:system_file:s0" || return 1
+fi
 
 if [ ! -f "$RUNTIME_APEX_PATH" ]; then
     ABORT "M35x runtime APEX was not added"

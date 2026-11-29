@@ -57,8 +57,97 @@ GET_SYSTEM_EXT()
 
 CIL_NAME="$(head -n 1 "$WORK_DIR/vendor/etc/selinux/plat_sepolicy_vers.txt")"
 PATCHED=false
-VENDOR_API_LIST="$(find "$WORK_DIR/$(GET_SYSTEM_EXT)/etc/selinux/mapping" -type f -printf "%f\n" | \
+SYSTEM_EXT_DIR="$(GET_SYSTEM_EXT)"
+VENDOR_API_LIST="$(find "$WORK_DIR/$SYSTEM_EXT_DIR/etc/selinux/mapping" -type f -printf "%f\n" | \
                     sed '/.compat./d' | sed 's/.cil//' | sed 's/\./_/' | sort)"
+
+# Newer One UI / Android donors (e.g. Android 17 / API 37+) drop legacy
+# 30.0.cil vendor mappings required by Android 11/12 vendor images.
+if [ ! -f "$WORK_DIR/system/system/etc/selinux/mapping/$CIL_NAME.cil" ]; then
+    if [ ! -f "$FW_DIR/$TARGET_FIRMWARE_PATH/system/system/etc/selinux/mapping/$CIL_NAME.cil" ]; then
+        ABORT "Missing SELinux mapping $CIL_NAME.cil in both source and target firmware"
+        return 1
+    fi
+
+    PATCHED=true
+    LOG "- Adding missing $CIL_NAME SELinux mapping files from target firmware"
+
+    ADD_TO_WORK_DIR "$TARGET_FIRMWARE" "system" \
+        "system/etc/selinux/mapping/$CIL_NAME.cil" \
+        0 0 644 "u:object_r:sepolicy_file:s0" || return 1
+
+    SYSTEM_COMPAT_CIL="$WORK_DIR/system/system/etc/selinux/mapping/$CIL_NAME.compat.cil"
+    {
+        if [ -f "$FW_DIR/$TARGET_FIRMWARE_PATH/system/system/etc/selinux/mapping/$CIL_NAME.compat.cil" ]; then
+            cat "$FW_DIR/$TARGET_FIRMWARE_PATH/system/system/etc/selinux/mapping/$CIL_NAME.compat.cil"
+        fi
+        for compat_src in \
+            "$WORK_DIR/system/system/etc/selinux/mapping/31.0.compat.cil" \
+            "$WORK_DIR/system/system/etc/selinux/mapping/32.0.compat.cil" \
+            "$WORK_DIR/system/system/etc/selinux/mapping/33.0.compat.cil" \
+            "$WORK_DIR/system/system/etc/selinux/mapping/34.0.compat.cil" \
+            "$WORK_DIR/system/system/etc/selinux/mapping/202404.compat.cil"; do
+            [ -f "$compat_src" ] && cat "$compat_src"
+        done
+    } | awk '!/^;;/ && NF && !seen[$0]++' > "$SYSTEM_COMPAT_CIL"
+    SET_METADATA "system" "system/etc/selinux/mapping/$CIL_NAME.compat.cil" \
+        0 0 644 "u:object_r:sepolicy_file:s0" || return 1
+
+    if [ ! -f "$WORK_DIR/$SYSTEM_EXT_DIR/etc/selinux/mapping/$CIL_NAME.cil" ]; then
+        if [ -f "$FW_DIR/$TARGET_FIRMWARE_PATH/system/system/system_ext/etc/selinux/mapping/$CIL_NAME.cil" ] || \
+           [ -f "$FW_DIR/$TARGET_FIRMWARE_PATH/system_ext/etc/selinux/mapping/$CIL_NAME.cil" ] || \
+           [ -f "$FW_DIR/$TARGET_FIRMWARE_PATH/system/system_ext/etc/selinux/mapping/$CIL_NAME.cil" ]; then
+            ADD_TO_WORK_DIR "$TARGET_FIRMWARE" "system_ext" \
+                "etc/selinux/mapping/$CIL_NAME.cil" \
+                0 0 644 "u:object_r:system_file:s0" || return 1
+        else
+            printf ';; This file can'\''t be empty\n' > "$WORK_DIR/$SYSTEM_EXT_DIR/etc/selinux/mapping/$CIL_NAME.cil"
+            if $TARGET_OS_BUILD_SYSTEM_EXT_PARTITION; then
+                SET_METADATA "system_ext" "etc/selinux/mapping/$CIL_NAME.cil" \
+                    0 0 644 "u:object_r:system_file:s0" || return 1
+            else
+                SET_METADATA "system" "system/system_ext/etc/selinux/mapping/$CIL_NAME.cil" \
+                    0 0 644 "u:object_r:system_file:s0" || return 1
+            fi
+        fi
+    fi
+
+    if [ ! -f "$WORK_DIR/$SYSTEM_EXT_DIR/etc/selinux/mapping/$CIL_NAME.compat.cil" ]; then
+        if [ -f "$FW_DIR/$TARGET_FIRMWARE_PATH/system/system/system_ext/etc/selinux/mapping/$CIL_NAME.compat.cil" ] || \
+           [ -f "$FW_DIR/$TARGET_FIRMWARE_PATH/system_ext/etc/selinux/mapping/$CIL_NAME.compat.cil" ] || \
+           [ -f "$FW_DIR/$TARGET_FIRMWARE_PATH/system/system_ext/etc/selinux/mapping/$CIL_NAME.compat.cil" ]; then
+            ADD_TO_WORK_DIR "$TARGET_FIRMWARE" "system_ext" \
+                "etc/selinux/mapping/$CIL_NAME.compat.cil" \
+                0 0 644 "u:object_r:system_file:s0" || return 1
+        else
+            printf ';; This file can'\''t be empty\n' > "$WORK_DIR/$SYSTEM_EXT_DIR/etc/selinux/mapping/$CIL_NAME.compat.cil"
+            if $TARGET_OS_BUILD_SYSTEM_EXT_PARTITION; then
+                SET_METADATA "system_ext" "etc/selinux/mapping/$CIL_NAME.compat.cil" \
+                    0 0 644 "u:object_r:system_file:s0" || return 1
+            else
+                SET_METADATA "system" "system/system_ext/etc/selinux/mapping/$CIL_NAME.compat.cil" \
+                    0 0 644 "u:object_r:system_file:s0" || return 1
+            fi
+        fi
+    fi
+
+    if [ -d "$WORK_DIR/product/etc/selinux/mapping" ]; then
+        if [ ! -f "$WORK_DIR/product/etc/selinux/mapping/$CIL_NAME.cil" ]; then
+            printf ';; This file can'\''t be empty\n' > "$WORK_DIR/product/etc/selinux/mapping/$CIL_NAME.cil"
+            SET_METADATA "product" "etc/selinux/mapping/$CIL_NAME.cil" \
+                0 0 644 "u:object_r:system_file:s0" || return 1
+        fi
+        if [ ! -f "$WORK_DIR/product/etc/selinux/mapping/$CIL_NAME.compat.cil" ]; then
+            printf ';; This file can'\''t be empty\n' > "$WORK_DIR/product/etc/selinux/mapping/$CIL_NAME.compat.cil"
+            SET_METADATA "product" "etc/selinux/mapping/$CIL_NAME.compat.cil" \
+                0 0 644 "u:object_r:system_file:s0" || return 1
+        fi
+    fi
+
+    VENDOR_API_LIST="$(find "$WORK_DIR/$SYSTEM_EXT_DIR/etc/selinux/mapping" -type f -printf "%f\n" | \
+                        sed '/.compat./d' | sed 's/.cil//' | sed 's/\./_/' | sort)"
+fi
+unset SYSTEM_EXT_DIR SYSTEM_COMPAT_CIL compat_src
 # ]
 
 for e in $ENTRIES; do
