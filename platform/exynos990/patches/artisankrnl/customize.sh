@@ -157,20 +157,46 @@ REPLACE_KERNEL_BINARIES()
     # 4. Apply the selinux/KSU fixes (must run after the reset above)
     APPLY_SEPOLICY_FIX
 
-    # 5. Pre-fetch & verify Clang 14 toolchain (avoids broken unverified tarballs in build.sh)
+    # 5. Reuse cached kernel images when commit + KSU patch + target match
+    local KERNEL_HEAD KSU_PATCH_HASH KERNEL_CACHE_DIR NEED_LTE_DTBO=false
+    KERNEL_HEAD="$(git -C "$KERNEL_TMP_DIR" rev-parse HEAD)"
+    KSU_PATCH_HASH="$(sha256sum "$SRC_DIR/platform/exynos990/patches/artisankrnl/kernelsu-sepolicy-fix.patch" | cut -d ' ' -f 1)"
+    KERNEL_CACHE_DIR="$KERNEL_TMP_DIR/cache/${TARGET_CODENAME}/${KERNEL_HEAD}_${KSU_PATCH_HASH:0:12}"
+    if [[ "$TARGET_CODENAME" != "r8s" ]] && [[ "$TARGET_CODENAME" != "z3s" ]]; then
+        NEED_LTE_DTBO=true
+    fi
+
+    [[ ! -d "$WORK_DIR/kernel" ]] && mkdir -p -- "$WORK_DIR/kernel"
+
+    if [[ -f "$KERNEL_CACHE_DIR/.ready" ]] && \
+       [[ -f "$KERNEL_CACHE_DIR/boot.img" ]] && \
+       [[ -f "$KERNEL_CACHE_DIR/dtbo.img" ]] && \
+       ( ! $NEED_LTE_DTBO || [[ -f "$KERNEL_CACHE_DIR/dtbo_lte.img" ]] ); then
+        LOG "- Reusing cached kernel images (${KERNEL_HEAD:0:12})"
+        cp -a "$KERNEL_CACHE_DIR/boot.img" "$WORK_DIR/kernel/boot.img"
+        cp -a "$KERNEL_CACHE_DIR/dtbo.img" "$WORK_DIR/kernel/dtbo.img"
+        if $NEED_LTE_DTBO; then
+            cp -a "$KERNEL_CACHE_DIR/dtbo_lte.img" "$WORK_DIR/kernel/dtbo_lte.img"
+        fi
+        return 0
+    fi
+
+    # 6. Pre-fetch & verify Clang 14 toolchain (avoids broken unverified tarballs in build.sh)
     ENSURE_KERNEL_TOOLCHAIN
 
-    # 6. Execute Build
+    # 7. Execute Build
     LOG "- Starting kernel build process."
     BUILD_KERNEL
 
-    # 6. Artifact Management
-    [[ ! -d "$WORK_DIR/kernel" ]] && mkdir -p -- "$WORK_DIR/kernel"
+    # 8. Artifact & Cache Management
+    rm -rf -- "$KERNEL_CACHE_DIR"
+    mkdir -p -- "$KERNEL_CACHE_DIR"
 
     for i in "boot" "dtbo"; do
         local SRC="$KERNEL_TMP_DIR/build/out/$TARGET_CODENAME/$i.img"
         if [[ -f "$SRC" ]]; then
             rm -f "$WORK_DIR/kernel/$i.img"
+            cp -a "$SRC" "$KERNEL_CACHE_DIR/$i.img"
             mv -f "$SRC" "$WORK_DIR/kernel/$i.img"
         else
             LOGW "Artifact $i.img not found at $SRC"
@@ -178,11 +204,17 @@ REPLACE_KERNEL_BINARIES()
     done
 
     # LTE Artifacts
-    if [[ "$TARGET_CODENAME" != "r8s" ]] && [[ "$TARGET_CODENAME" != "z3s" ]]; then
+    if $NEED_LTE_DTBO; then
         local LTE_SRC="$KERNEL_TMP_DIR/build/out/${TARGET_CODENAME}lte/dtbo.img"
         if [[ -f "$LTE_SRC" ]]; then
+            cp -a "$LTE_SRC" "$KERNEL_CACHE_DIR/dtbo_lte.img"
             mv -f "$LTE_SRC" "$WORK_DIR/kernel/dtbo_lte.img"
         fi
+    fi
+
+    if [[ -f "$WORK_DIR/kernel/boot.img" ]] && [[ -f "$WORK_DIR/kernel/dtbo.img" ]] && \
+       ( ! $NEED_LTE_DTBO || [[ -f "$WORK_DIR/kernel/dtbo_lte.img" ]] ); then
+        touch "$KERNEL_CACHE_DIR/.ready"
     fi
 }
 # ]

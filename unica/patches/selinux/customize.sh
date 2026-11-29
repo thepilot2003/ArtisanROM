@@ -58,13 +58,14 @@ GET_SYSTEM_EXT()
 CIL_NAME="$(head -n 1 "$WORK_DIR/vendor/etc/selinux/plat_sepolicy_vers.txt")"
 PATCHED=false
 SYSTEM_EXT_DIR="$(GET_SYSTEM_EXT)"
+TARGET_FW_PATH="$(cut -d "/" -f 1 -s <<< "$TARGET_FIRMWARE")_$(cut -d "/" -f 2 -s <<< "$TARGET_FIRMWARE")"
 VENDOR_API_LIST="$(find "$WORK_DIR/$SYSTEM_EXT_DIR/etc/selinux/mapping" -type f -printf "%f\n" | \
                     sed '/.compat./d' | sed 's/.cil//' | sed 's/\./_/' | sort)"
 
 # Newer One UI / Android donors (e.g. Android 17 / API 37+) drop legacy
 # 30.0.cil vendor mappings required by Android 11/12 vendor images.
 if [ ! -f "$WORK_DIR/system/system/etc/selinux/mapping/$CIL_NAME.cil" ]; then
-    if [ ! -f "$FW_DIR/$TARGET_FIRMWARE_PATH/system/system/etc/selinux/mapping/$CIL_NAME.cil" ]; then
+    if [ ! -f "$FW_DIR/$TARGET_FW_PATH/system/system/etc/selinux/mapping/$CIL_NAME.cil" ]; then
         ABORT "Missing SELinux mapping $CIL_NAME.cil in both source and target firmware"
         return 1
     fi
@@ -78,8 +79,8 @@ if [ ! -f "$WORK_DIR/system/system/etc/selinux/mapping/$CIL_NAME.cil" ]; then
 
     SYSTEM_COMPAT_CIL="$WORK_DIR/system/system/etc/selinux/mapping/$CIL_NAME.compat.cil"
     {
-        if [ -f "$FW_DIR/$TARGET_FIRMWARE_PATH/system/system/etc/selinux/mapping/$CIL_NAME.compat.cil" ]; then
-            cat "$FW_DIR/$TARGET_FIRMWARE_PATH/system/system/etc/selinux/mapping/$CIL_NAME.compat.cil"
+        if [ -f "$FW_DIR/$TARGET_FW_PATH/system/system/etc/selinux/mapping/$CIL_NAME.compat.cil" ]; then
+            cat "$FW_DIR/$TARGET_FW_PATH/system/system/etc/selinux/mapping/$CIL_NAME.compat.cil"
         fi
         for compat_src in \
             "$WORK_DIR/system/system/etc/selinux/mapping/31.0.compat.cil" \
@@ -94,9 +95,9 @@ if [ ! -f "$WORK_DIR/system/system/etc/selinux/mapping/$CIL_NAME.cil" ]; then
         0 0 644 "u:object_r:sepolicy_file:s0" || return 1
 
     if [ ! -f "$WORK_DIR/$SYSTEM_EXT_DIR/etc/selinux/mapping/$CIL_NAME.cil" ]; then
-        if [ -f "$FW_DIR/$TARGET_FIRMWARE_PATH/system/system/system_ext/etc/selinux/mapping/$CIL_NAME.cil" ] || \
-           [ -f "$FW_DIR/$TARGET_FIRMWARE_PATH/system_ext/etc/selinux/mapping/$CIL_NAME.cil" ] || \
-           [ -f "$FW_DIR/$TARGET_FIRMWARE_PATH/system/system_ext/etc/selinux/mapping/$CIL_NAME.cil" ]; then
+        if [ -f "$FW_DIR/$TARGET_FW_PATH/system/system/system_ext/etc/selinux/mapping/$CIL_NAME.cil" ] || \
+           [ -f "$FW_DIR/$TARGET_FW_PATH/system_ext/etc/selinux/mapping/$CIL_NAME.cil" ] || \
+           [ -f "$FW_DIR/$TARGET_FW_PATH/system/system_ext/etc/selinux/mapping/$CIL_NAME.cil" ]; then
             ADD_TO_WORK_DIR "$TARGET_FIRMWARE" "system_ext" \
                 "etc/selinux/mapping/$CIL_NAME.cil" \
                 0 0 644 "u:object_r:system_file:s0" || return 1
@@ -113,9 +114,9 @@ if [ ! -f "$WORK_DIR/system/system/etc/selinux/mapping/$CIL_NAME.cil" ]; then
     fi
 
     if [ ! -f "$WORK_DIR/$SYSTEM_EXT_DIR/etc/selinux/mapping/$CIL_NAME.compat.cil" ]; then
-        if [ -f "$FW_DIR/$TARGET_FIRMWARE_PATH/system/system/system_ext/etc/selinux/mapping/$CIL_NAME.compat.cil" ] || \
-           [ -f "$FW_DIR/$TARGET_FIRMWARE_PATH/system_ext/etc/selinux/mapping/$CIL_NAME.compat.cil" ] || \
-           [ -f "$FW_DIR/$TARGET_FIRMWARE_PATH/system/system_ext/etc/selinux/mapping/$CIL_NAME.compat.cil" ]; then
+        if [ -f "$FW_DIR/$TARGET_FW_PATH/system/system/system_ext/etc/selinux/mapping/$CIL_NAME.compat.cil" ] || \
+           [ -f "$FW_DIR/$TARGET_FW_PATH/system_ext/etc/selinux/mapping/$CIL_NAME.compat.cil" ] || \
+           [ -f "$FW_DIR/$TARGET_FW_PATH/system/system_ext/etc/selinux/mapping/$CIL_NAME.compat.cil" ]; then
             ADD_TO_WORK_DIR "$TARGET_FIRMWARE" "system_ext" \
                 "etc/selinux/mapping/$CIL_NAME.compat.cil" \
                 0 0 644 "u:object_r:system_file:s0" || return 1
@@ -147,7 +148,7 @@ if [ ! -f "$WORK_DIR/system/system/etc/selinux/mapping/$CIL_NAME.cil" ]; then
     VENDOR_API_LIST="$(find "$WORK_DIR/$SYSTEM_EXT_DIR/etc/selinux/mapping" -type f -printf "%f\n" | \
                         sed '/.compat./d' | sed 's/.cil//' | sed 's/\./_/' | sort)"
 fi
-unset SYSTEM_EXT_DIR SYSTEM_COMPAT_CIL compat_src
+unset SYSTEM_EXT_DIR SYSTEM_COMPAT_CIL TARGET_FW_PATH compat_src
 # ]
 
 for e in $ENTRIES; do
